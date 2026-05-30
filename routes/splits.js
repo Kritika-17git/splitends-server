@@ -1,23 +1,23 @@
 const router = require('express').Router();
 const pool   = require('../db/pool');
 const auth   = require('../middleware/auth');
-
+ 
 // POST /api/splits  — create a split or owe transaction
 // Body: { type, title, total_amount, paid_by, participants: [{username, amount_owed}] }
 router.post('/', auth, async (req, res) => {
   const { type, title, total_amount, paid_by, participants } = req.body;
-
+ 
   if (!['split','owe'].includes(type)) {
     return res.status(400).json({ error: 'type must be split or owe' });
   }
   if (!title || !total_amount || !paid_by || !Array.isArray(participants) || participants.length === 0) {
     return res.status(400).json({ error: 'Missing required fields' });
   }
-
+ 
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
-
+ 
     // verify all participant usernames exist
     for (const p of participants) {
       const exists = await client.query('SELECT 1 FROM users WHERE username = $1', [p.username]);
@@ -26,7 +26,7 @@ router.post('/', auth, async (req, res) => {
         return res.status(404).json({ error: `User @${p.username} not found` });
       }
     }
-
+ 
     // create transaction
     const txResult = await client.query(
       `INSERT INTO transactions(type, title, total_amount, paid_by, created_by)
@@ -34,7 +34,7 @@ router.post('/', auth, async (req, res) => {
       [type, title, total_amount, paid_by, req.user.username]
     );
     const txId = txResult.rows[0].id;
-
+ 
     // insert participants (skip paid_by — they don't owe themselves)
     for (const p of participants) {
       if (p.username === paid_by) continue;
@@ -44,7 +44,7 @@ router.post('/', auth, async (req, res) => {
         [txId, p.username, p.amount_owed]
       );
     }
-
+ 
     await client.query('COMMIT');
     res.status(201).json({ id: txId, message: 'Transaction created, requests sent' });
   } catch (err) {
@@ -55,7 +55,7 @@ router.post('/', auth, async (req, res) => {
     client.release();
   }
 });
-
+ 
 // GET /api/splits  — get all transactions involving the logged-in user
 router.get('/', auth, async (req, res) => {
   try {
@@ -64,6 +64,7 @@ router.get('/', auth, async (req, res) => {
          t.id, t.type, t.title, t.total_amount, t.paid_by,
          t.status, t.created_at,
          json_agg(json_build_object(
+           'id',         tp.id,
            'username',   tp.username,
            'amount_owed',tp.amount_owed,
            'status',     tp.status,
@@ -83,5 +84,6 @@ router.get('/', auth, async (req, res) => {
     res.status(500).json({ error: 'Server error' });
   }
 });
-
+ 
 module.exports = router;
+ 
